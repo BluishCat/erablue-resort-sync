@@ -272,13 +272,10 @@ static class ImageFetcher
         int fileCount = 0;
         foreach (var f in todo)
         {
-            // 共有フォルダ内のファイルは dl=1 だと画面が返るので raw=1 で中身を直接取る
-            string url = Regex.Replace(f.Href, @"([?&])dl=[^&]*", "${1}raw=1");
-            if (!url.Contains("raw=1")) url += (url.Contains('?') ? "&" : "?") + "raw=1";
             string zipPath = Path.Combine(workDir, "erablue_resort_image_part.zip");
             long offset = doneBefore;
             // 大きさは一覧で分かっているので、途中で切れたら自動でやり直す
-            await Http.DownloadFile(url, zipPath, new Progress<(long done, long total)>(p => progress.Report((offset + p.done, totalBytes))), f.Bytes);
+            await DownloadZip(f, zipPath, new Progress<(long done, long total)>(p => progress.Report((offset + p.done, totalBytes))), log);
             try
             {
                 if (new FileInfo(zipPath).Length != f.Bytes) throw new InvalidDataException($"{f.Name} のサイズが一覧と違います（途中で切れた可能性があります）");
@@ -300,6 +297,32 @@ static class ImageFetcher
         }
         log($"追加画像の取り込みが完了しました（zip {todo.Count} 個 / {fileCount} ファイル）");
         return true;
+    }
+
+    /// <summary>
+    /// 共有フォルダ内の zip を1つダウンロードする。
+    /// www.dropbox.com の raw=1 は、名前に「～」が入ったファイルだとフォルダ丸ごとの zip を返してくるので、
+    /// ファイルを直接返す dl.dropboxusercontent.com を先に使い、だめなら raw=1 で取る
+    /// </summary>
+    private static async Task DownloadZip(RemoteFile f, string zipPath, IProgress<(long done, long total)> progress, Action<string> log)
+    {
+        string direct = WithQuery(f.Href, "dl=1").Replace("://www.dropbox.com/", "://dl.dropboxusercontent.com/");
+        try
+        {
+            await Http.DownloadFile(direct, zipPath, progress, f.Bytes);
+        }
+        catch (Exception ex) when (ex is UnexpectedSizeException or InvalidDataException or HttpRequestException { StatusCode: not null })
+        {
+            log($"  {f.Name} を直接取れなかったので、別のリンクで取ります: {ex.Message}");
+            await Http.DownloadFile(WithQuery(f.Href, "raw=1"), zipPath, progress, f.Bytes);
+        }
+    }
+
+    // 共有リンクの dl=… を query に置き換える（無ければ付ける）
+    private static string WithQuery(string href, string query)
+    {
+        string url = Regex.Replace(href, @"([?&])dl=[^&]*", "${1}" + query);
+        return url.Contains(query) ? url : url + (url.Contains('?') ? "&" : "?") + query;
     }
 
     private static async Task<string?> FindDropboxUrl(Action<string> log)

@@ -4,6 +4,9 @@ using Microsoft.Win32.SafeHandles;
 
 namespace erablue_resort同期アプリ;
 
+/// <summary>サーバーが別の大きさのファイルを返してきた（やり直しても同じなので、リンクを変えるしかない）</summary>
+class UnexpectedSizeException(string message) : Exception(message);
+
 static class Http
 {
     // Dropbox の一覧取得で Cookie（t トークン）を使う
@@ -67,6 +70,9 @@ static class Http
             using var response = await Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
             response.EnsureSuccessStatusCode();
             long? length = response.Content.Headers.ContentLength;
+            // 別のものが返ってきたのは受け取る前に分かるので、ダウンロードもやり直しもしない
+            if (expectedSize >= 0 && length is long reported && reported != expectedSize)
+                throw new UnexpectedSizeException($"大きさが一覧と違います（{reported:#,0} / {expectedSize:#,0} バイト）");
             long total = length ?? (expectedSize > 0 ? expectedSize : 0);
             long done = 0;
             await using (var source = await response.Content.ReadAsStreamAsync())
